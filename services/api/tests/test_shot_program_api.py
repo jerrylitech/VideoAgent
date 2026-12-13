@@ -39,7 +39,21 @@ def program(duration=5):
             {"id": "logo", "name": "Brand logo", "kind": "logo"},
         ],
         "actions": [
-            {"target": "product", "kind": "rotate", "start": 0, "end": 4}
+            {"target": "product", "kind": "rotate", "start": 0, "end": 4},
+            {
+                "target": "product",
+                "kind": "translate",
+                "start": 0,
+                "end": 4,
+                "params": {"dx": 120, "dy": 40},
+            },
+            {
+                "target": "logo",
+                "kind": "scale",
+                "start": 1,
+                "end": 4,
+                "params": {"factor": 0.4},
+            },
         ],
         "camera": {"movement": "static", "start": 0, "end": 5},
         "layers": {"order": ["product", "logo"]},

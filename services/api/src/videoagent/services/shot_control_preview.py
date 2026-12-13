@@ -32,20 +32,66 @@ async def _run(command: list[str]) -> None:
         )
 
 
+def _num(params: dict[str, float | str], key: str, default: float) -> float:
+    try:
+        return float(params.get(key, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _progress(start: float, end: float) -> str:
+    duration = max(end - start, 0.001)
+    return f"clip((t-{start:.3f})/{duration:.3f},0,1)"
+
+
 def _preview_filters(program: VisualProgram, width: int, height: int) -> str:
     filters: list[str] = []
     colors = ("0x4cc9f0", "0xf72585", "0x80ed99", "0xffd166", "0xb388ff")
     for index, entity in enumerate(program.entities):
         column = index % 3
         row = index // 3
-        x = 40 + column * (width - 80) // 3
-        y = 50 + row * 90
+        base_x = 40 + column * (width - 80) // 3
+        base_y = 50 + row * 90
+        box_w, box_h = 150, 64
+        translate = next(
+            (
+                action
+                for action in program.actions
+                if action.target == entity.id and action.kind == "translate"
+            ),
+            None,
+        )
+        scale = next(
+            (
+                action
+                for action in program.actions
+                if action.target == entity.id and action.kind == "scale"
+            ),
+            None,
+        )
+        progress = _progress(translate.start, translate.end) if translate else None
+        if translate and progress:
+            dx = _num(translate.params, "dx", 0)
+            dy = _num(translate.params, "dy", 0)
+            x_expr = f"'{base_x}+({dx})*{progress}'"
+            y_expr = f"'{base_y}+({dy})*{progress}'"
+        else:
+            x_expr = str(base_x)
+            y_expr = str(base_y)
+        if scale:
+            factor = _num(scale.params, "factor", 0.25)
+            w_expr = f"'{box_w}*(1+({factor})*{_progress(scale.start, scale.end)})'"
+            h_expr = f"'{box_h}*(1+({factor})*{_progress(scale.start, scale.end)})'"
+        else:
+            w_expr = str(box_w)
+            h_expr = str(box_h)
         filters.append(
-            f"drawbox=x={x}:y={y}:w=150:h=64:color={colors[index % len(colors)]}@0.85:t=fill"
+            f"drawbox=x={x_expr}:y={y_expr}:w={w_expr}:h={h_expr}:"
+            f"color={colors[index % len(colors)]}@0.85:t=fill"
         )
         filters.append(
-            f"drawtext=text='{entity.name}':x={x + 12}:y={y + 22}:"
-            f"fontsize=20:fontcolor=white"
+            f"drawtext=text='{entity.name.replace(chr(39), chr(92) + chr(39))}':"
+            f"x={x_expr}+12:y={y_expr}+22:fontsize=20:fontcolor=white"
         )
     for action in program.actions:
         filters.append(
