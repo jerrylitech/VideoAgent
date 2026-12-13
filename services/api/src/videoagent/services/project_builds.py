@@ -30,6 +30,7 @@ from videoagent.models import (
     ProjectBuild,
     ResourceSelection,
     Shot,
+    ShotProgram,
     utcnow,
 )
 from videoagent.providers.base import GenerationRequest, VideoProvider
@@ -37,10 +38,18 @@ from videoagent.services.credits import refund_credits, reserve_credits
 from videoagent.services.media import asset_file
 from videoagent.services.model_catalog import resolve_model_id
 from videoagent.services.project_events import project_projection
+from videoagent.services.shot_program import VisualProgram, lower_visual_program
 from videoagent.services.storyboards import load_storyboard
 
 
-def _cache_key(shot: Any) -> str:
+def _program_checksum(program: Any) -> str | None:
+    if program is None:
+        return None
+    payload = json.dumps(program, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _cache_key(shot: Any, program_checksum: str | None = None) -> str:
     payload = {
         "shot_id": str(shot.id),
         "index": shot.index,
@@ -49,6 +58,7 @@ def _cache_key(shot: Any) -> str:
         "duration_seconds": shot.duration_seconds,
         "aspect_ratio": shot.aspect_ratio,
         "generation_mode": shot.generation_mode,
+        "visual_program": program_checksum,
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
@@ -66,17 +76,29 @@ async def project_manifest(session: AsyncSession, project_id: UUID) -> dict[str,
     _, project_seq = await project_projection(session, project_id)
     version = storyboard.version if storyboard is not None else 0
     shots = []
+    programs: dict[UUID, dict[str, object]] = {}
+    if storyboard is not None:
+        records = (
+            await session.scalars(
+                select(ShotProgram).where(
+                    ShotProgram.shot_id.in_([shot.id for shot in storyboard.shots])
+                )
+            )
+        ).all()
+        programs = {record.shot_id: record.program for record in records}
     if storyboard is not None:
         for shot in sorted(storyboard.shots, key=lambda item: item.index):
+            program_checksum = _program_checksum(programs.get(shot.id))
             shots.append(
                 {
                     "shot_id": str(shot.id),
                     "index": shot.index,
                     "revision": shot.revision,
-                    "cache_key": _cache_key(shot),
+                    "cache_key": _cache_key(shot, program_checksum),
                     "duration_seconds": shot.duration_seconds,
                     "aspect_ratio": shot.aspect_ratio,
                     "generation_mode": shot.generation_mode,
+                    "visual_program": program_checksum,
                 }
             )
     return {
@@ -443,9 +465,18 @@ async def execute_provider_build(
             )
             shot.status = "completed"
             continue
+        program_record = await session.scalar(
+            select(ShotProgram).where(ShotProgram.shot_id == shot.id)
+        )
+        prompt = shot.prompt_en
+        if program_record is not None:
+            prompt = lower_visual_program(
+                VisualProgram.model_validate(program_record.program),
+                shot.prompt_en,
+            )
         request = GenerationRequest(
             shot_id=shot.id,
-            prompt=shot.prompt_en,
+            prompt=prompt,
             duration_seconds=shot.duration_seconds,
             aspect_ratio=shot.aspect_ratio,
             generation_mode=shot.generation_mode,

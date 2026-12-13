@@ -338,3 +338,32 @@ def test_project_model_override_is_used_for_cache_and_request():
 
     assert source == "project"
     assert model == "wan2.7-t2v"
+
+
+@pytest.mark.api
+async def test_visual_program_changes_only_that_shot_cache_key(client):
+    data = await setup_project(client)
+    project = data["project"]
+    shot_id = data["storyboard"]["shots"][0]["id"]
+
+    before = (await client.post(f"/api/v1/projects/{project['id']}/builds")).json()
+    program = {
+        "version": 1,
+        "duration_seconds": 5,
+        "entities": [{"id": "product", "name": "Red mug", "kind": "product"}],
+        "actions": [
+            {"target": "product", "kind": "translate", "start": 0, "end": 4}
+        ],
+        "camera": {"movement": "static", "start": 0, "end": 5},
+        "layers": {"order": ["product"]},
+    }
+    saved = await client.put(
+        f"/api/v1/projects/{project['id']}/storyboard/shots/{shot_id}/program",
+        json=program,
+    )
+    assert saved.status_code == 200
+    after = (await client.post(f"/api/v1/projects/{project['id']}/builds")).json()
+
+    assert after["manifest"]["shots"][0]["visual_program"]
+    assert after["manifest"]["shots"][0]["cache_key"] != before["manifest"]["shots"][0]["cache_key"]
+    assert after["manifest"]["shots"][1]["cache_key"] == before["manifest"]["shots"][1]["cache_key"]
