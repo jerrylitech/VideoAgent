@@ -28,6 +28,7 @@ def make_workflow() -> dict:
         "6": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
         "7": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
         "10": {"class_type": "LoadImage", "inputs": {"image": ""}},
+        "11": {"class_type": "LoadVideo", "inputs": {"video": ""}},
         "9": {"class_type": "SaveAnimatedWEBP", "inputs": {"filename_prefix": "out"}},
     }
 
@@ -227,3 +228,43 @@ def test_factory_rejects_unregistered_workflow(tmp_path):
         import asyncio
 
         asyncio.run(built.submit(request()))
+
+
+@pytest.mark.unit
+async def test_comfyui_uploads_and_binds_control_video(tmp_path):
+    control = tmp_path / "control.mp4"
+    control.write_bytes(b"\x00\x00\x00\x18ftypmp42control")
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/upload/image":
+            return httpx.Response(
+                200,
+                json={"name": "control.mp4", "subfolder": "", "type": "input"},
+            )
+        assert request.url.path == "/prompt"
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"prompt_id": "prompt-control", "node_errors": {}})
+
+    workflow_spec = WorkflowSpec(
+        name="comfyui-video",
+        workflow_path=tmp_path / "text2video.json",
+        bindings={
+            "prompt": ("6", "inputs", "text"),
+            "control_video": ("11", "inputs", "video"),
+        },
+    )
+    (tmp_path / "text2video.json").write_text(json.dumps(make_workflow()), encoding="utf-8")
+    provider_instance = provider(
+        tmp_path,
+        handler,
+        workflows={"comfyui-video": workflow_spec},
+    )
+
+    job = await provider_instance.submit(
+        request(control_video_path=str(control))
+    )
+
+    assert job.status == "submitted"
+    workflow = captured["body"]["prompt"]
+    assert workflow["11"]["inputs"]["video"] == "control.mp4"

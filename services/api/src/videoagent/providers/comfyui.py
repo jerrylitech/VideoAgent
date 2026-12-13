@@ -257,6 +257,10 @@ class ComfyUIProvider:
             width, height = (1920, 1080) if width >= height else (1080, 1920)
         return width, height
 
+    async def _upload_control_video(self, path_value: str) -> str:
+        """Upload a control video through ComfyUI's input endpoint."""
+        return await self._upload_image(path_value)
+
     async def _build_workflow(
         self, request: GenerationRequest, spec: WorkflowSpec
     ) -> dict[str, Any]:
@@ -274,6 +278,11 @@ class ComfyUIProvider:
         if not references and request.reference_image_path:
             references = [request.reference_image_path]
         reference_name = await self._upload_image(references[0]) if references else ""
+        control_video_name = ""
+        if request.control_video_path and "control_video" in spec.bindings:
+            control_video_name = await self._upload_control_video(
+                request.control_video_path
+            )
         values: dict[str, Any] = {
             "prompt": request.prompt,
             "negative_prompt": self._default_negative_prompt,
@@ -286,6 +295,7 @@ class ComfyUIProvider:
                 16,
             ),
             "reference_image": reference_name,
+            "control_video": control_video_name,
             "duration_seconds": request.duration_seconds,
             "aspect_ratio": request.aspect_ratio,
             "task_type": request.task_type,
@@ -293,7 +303,7 @@ class ComfyUIProvider:
         for key, path in spec.bindings.items():
             if key not in values:
                 raise ComfyUIWorkflowError(f"Unsupported workflow binding: {key!r}")
-            if key == "reference_image" and not values[key]:
+            if key in {"reference_image", "control_video"} and not values[key]:
                 continue
             node_id, *field_path = path
             node = workflow.get(node_id)
