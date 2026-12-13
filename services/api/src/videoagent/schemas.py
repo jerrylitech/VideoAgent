@@ -693,13 +693,18 @@ class TimelineReviewStateRead(BaseModel):
 
 class TimelinePublishRequest(BaseModel):
     confirm: bool = False
+    destination: Literal["handoff", "youtube"] = "handoff"
+    title: str | None = Field(default=None, max_length=100)
+    description: str | None = Field(default=None, max_length=5000)
+    privacy: Literal["private", "unlisted", "public"] = "private"
 
 
 class TimelinePublishRead(BaseModel):
-    status: Literal["approved", "handoff_ready"]
+    status: Literal["approved", "handoff_ready", "published"]
     asset_id: UUID
     content_url: str
     filename: str
+    url: str | None = None
 
 
 class TimelineCommentCreate(BaseModel):

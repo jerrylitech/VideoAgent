@@ -48,6 +48,7 @@ from videoagent.services.timeline_ir import (
 from videoagent.services.timeline_preview import create_timeline_preview
 from videoagent.services.timeline_render import render_project_timeline
 from videoagent.services.timeline_review import TimelineReview, review_timeline_asset
+from videoagent.services.youtube_publish import publish_to_youtube
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["timeline"])
 
@@ -656,7 +657,9 @@ async def publish_timeline(
     session: Annotated[AsyncSession, Depends(get_session)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> TimelinePublishRead:
-    await owned_project_or_404(session, project_id, user.id, required_permission="edit")
+    project = await owned_project_or_404(
+        session, project_id, user.id, required_permission="edit"
+    )
     if not payload.confirm:
         raise AppError(
             status_code=409,
@@ -673,6 +676,21 @@ async def publish_timeline(
             message="The timeline is not approved or did not pass publication checks.",
         )
     read = asset_read(asset)
+    if payload.destination == "youtube":
+        video_path = await asset_file(asset, settings)
+        url = await publish_to_youtube(
+            video_path=video_path,
+            title=payload.title or project.title,
+            description=payload.description or project.brief,
+            privacy=payload.privacy,
+        )
+        return TimelinePublishRead(
+            status="published",
+            asset_id=asset.id,
+            content_url=read.content_url,
+            filename=asset.filename,
+            url=url,
+        )
     return TimelinePublishRead(
         status="handoff_ready",
         asset_id=asset.id,

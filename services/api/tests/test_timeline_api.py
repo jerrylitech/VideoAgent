@@ -545,3 +545,53 @@ async def test_timeline_publish_gate_blocks_unresolved_comments(client):
     assert check.status_code == 200
     assert check.json()["ready"] is False
     assert check.json()["unresolved_comments"] == 1
+
+
+@pytest.mark.api
+async def test_timeline_publish_can_target_youtube(client, monkeypatch):
+    async def fake_publish(**kwargs):
+        assert kwargs["privacy"] == "private"
+        return "https://youtu.be/test-video"
+
+    monkeypatch.setattr(
+        "videoagent.api.timelines.publish_to_youtube",
+        fake_publish,
+    )
+    project, _ = await setup_project(client)
+    assert (
+        await client.get(f"/api/v1/projects/{project['id']}/timeline")
+    ).status_code == 200
+    spec = {
+        "version": 1,
+        "canvas": {"width": 320, "height": 180, "fps": 24},
+        "tracks": [
+            {
+                "id": "video-main",
+                "type": "video",
+                "clips": [
+                    {
+                        "id": "title-card",
+                        "start": 0,
+                        "duration": 1,
+                        "source": {"type": "text", "text": "Publish"},
+                    }
+                ],
+            }
+        ],
+    }
+    await client.put(
+        f"/api/v1/projects/{project['id']}/timeline",
+        json={"spec": spec},
+    )
+    await client.post(f"/api/v1/projects/{project['id']}/timeline/render")
+    await client.put(
+        f"/api/v1/projects/{project['id']}/timeline/review-state",
+        json={"status": "approved", "note": ""},
+    )
+    published = await client.post(
+        f"/api/v1/projects/{project['id']}/timeline/publish",
+        json={"confirm": True, "destination": "youtube", "privacy": "private"},
+    )
+    assert published.status_code == 200, published.text
+    assert published.json()["status"] == "published"
+    assert published.json()["url"] == "https://youtu.be/test-video"

@@ -364,6 +364,14 @@ type TimelinePayload = {
   updated_at: string;
 };
 
+type TimelineReviewState = {
+  status: "draft" | "in_review" | "approved";
+  note: string;
+  reviewer_id: string | null;
+  checksum: string;
+  updated_at: string;
+};
+
 type TimelineComment = {
   id: string;
   author_id: string;
@@ -2265,6 +2273,7 @@ export function ProjectWorkspace({
   const [timelineReview, setTimelineReview] = useState<TimelineReview | null>(null);
   const [timelineComments, setTimelineComments] = useState<TimelineComment[]>([]);
   const [timelineCommentText, setTimelineCommentText] = useState("");
+  const [timelineReviewState, setTimelineReviewState] = useState<TimelineReviewState | null>(null);
   const [storyboardVersions, setStoryboardVersions] = useState<
     StoryboardVersion[]
   >([]);
@@ -3163,6 +3172,42 @@ export function ProjectWorkspace({
     return updated;
   }
 
+  async function loadTimelineReviewState() {
+    if (!project) return;
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/projects/${project.id}/timeline/review-state`,
+        { credentials: "include" },
+      );
+      if (response.ok) {
+        setTimelineReviewState((await response.json()) as TimelineReviewState);
+      }
+    } catch {
+      // Review state is non-fatal until publication.
+    }
+  }
+
+  async function setTimelineReviewStatus(status: TimelineReviewState["status"]) {
+    if (!project) return;
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/projects/${project.id}/timeline/review-state`,
+        {
+          method: "PUT",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status, note: "" }),
+        },
+      );
+      if (!response.ok) throw new Error("review-state-failed");
+      setTimelineReviewState((await response.json()) as TimelineReviewState);
+    } catch {
+      setTimelineError(
+        locale.startsWith("zh") ? "审查状态更新失败。" : "Review state could not be updated.",
+      );
+    }
+  }
+
   async function loadTimelineComments() {
     if (!project) return;
     try {
@@ -3237,6 +3282,7 @@ export function ProjectWorkspace({
       if (!response.ok) throw new Error("timeline-load-failed");
       setTimeline((await response.json()) as TimelinePayload);
       void loadTimelineComments();
+      void loadTimelineReviewState();
     } catch {
       setTimelineError(
         locale.startsWith("zh") ? "时间线加载失败。" : "The timeline could not be loaded.",
@@ -7240,6 +7286,27 @@ export function ProjectWorkspace({
                           {check.name}: {check.detail}
                         </p>
                       ))}
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
+                      <span className="text-[11px] text-white/35">
+                        {locale.startsWith("zh") ? "审查状态" : "Review state"}:
+                        {" "}
+                        {timelineReviewState?.status ?? "draft"}
+                      </span>
+                      <button
+                        className="rounded border border-white/10 px-2 py-1 text-[11px] text-white/60"
+                        onClick={() => void setTimelineReviewStatus("in_review")}
+                        type="button"
+                      >
+                        {locale.startsWith("zh") ? "提交审查" : "In review"}
+                      </button>
+                      <button
+                        className="rounded border border-emerald-400/30 px-2 py-1 text-[11px] text-emerald-300"
+                        onClick={() => void setTimelineReviewStatus("approved")}
+                        type="button"
+                      >
+                        {locale.startsWith("zh") ? "批准" : "Approve"}
+                      </button>
                     </div>
                   </div>
                 ) : null}
