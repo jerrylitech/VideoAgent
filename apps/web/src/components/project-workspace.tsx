@@ -364,6 +364,13 @@ type TimelinePayload = {
   updated_at: string;
 };
 
+type ShotProgramTemplate = {
+  id: string;
+  title: string;
+  description: string;
+  program: unknown;
+};
+
 type TimelineReview = {
   checks: { name: string; status: "pass" | "warn" | "fail"; detail: string }[];
   duration_seconds: number | null;
@@ -2267,6 +2274,8 @@ export function ProjectWorkspace({
   const [shotProgramText, setShotProgramText] = useState("");
   const [shotProgramError, setShotProgramError] = useState<string | null>(null);
   const [shotProgramBusy, setShotProgramBusy] = useState(false);
+  const [shotProgramTemplates, setShotProgramTemplates] = useState<ShotProgramTemplate[]>([]);
+  const [shotProgramTemplateId, setShotProgramTemplateId] = useState("");
   const [shotGenerationModel, setShotGenerationModel] = useState("project");
   const [shotPreference, setShotPreference] = useState<
     "budget" | "balanced" | "quality"
@@ -3021,6 +3030,21 @@ export function ProjectWorkspace({
           }
         : current,
     );
+  }
+
+  async function loadShotProgramTemplates() {
+    if (!project) return;
+    try {
+      const response = await fetch(`${API_BASE_URL}/shot-program-templates`, {
+        credentials: "include",
+      });
+      if (!response.ok) return;
+      const payload = (await response.json()) as ShotProgramTemplate[];
+      setShotProgramTemplates(payload);
+      setShotProgramTemplateId((current) => current || payload[0]?.id || "");
+    } catch {
+      // The DSL editor still works without templates.
+    }
   }
 
   async function loadShotProgram(shot: Shot) {
@@ -5810,12 +5834,47 @@ export function ProjectWorkspace({
                     <details
                       className="mt-4 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3"
                       onToggle={(event) => {
-                        if (event.currentTarget.open) void loadShotProgram(canvasShot);
+                        if (event.currentTarget.open) {
+                          void loadShotProgram(canvasShot);
+                          void loadShotProgramTemplates();
+                        }
                       }}
                     >
                       <summary className="cursor-pointer text-[12px] text-white/55">
                         {locale.startsWith("zh") ? "视觉程序 / Shot DSL" : "Visual program / Shot DSL"}
                       </summary>
+                      {shotProgramTemplates.length > 0 ? (
+                        <div className="mt-3 flex flex-wrap items-end gap-2">
+                          <label className="min-w-48 flex-1 text-[11px] text-white/38">
+                            <span>{locale.startsWith("zh") ? "从模板开始" : "Start from template"}</span>
+                            <select
+                              className="mt-1 w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-[12px] text-white outline-none"
+                              onChange={(event) => setShotProgramTemplateId(event.target.value)}
+                              value={shotProgramTemplateId}
+                            >
+                              {shotProgramTemplates.map((template) => (
+                                <option key={template.id} value={template.id}>
+                                  {template.title}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <button
+                            className="rounded-lg border border-white/[0.09] px-3 py-2 text-[12px] text-white/58"
+                            onClick={() => {
+                              const template = shotProgramTemplates.find(
+                                (item) => item.id === shotProgramTemplateId,
+                              );
+                              if (template) {
+                                setShotProgramText(JSON.stringify(template.program, null, 2));
+                              }
+                            }}
+                            type="button"
+                          >
+                            {locale.startsWith("zh") ? "应用模板" : "Use template"}
+                          </button>
+                        </div>
+                      ) : null}
                       <textarea
                         className="mt-3 min-h-48 w-full resize-y rounded-xl border border-white/[0.09] bg-black/20 px-3 py-2 font-mono text-[11px] leading-5 text-white/70 outline-none"
                         onChange={(event) => setShotProgramText(event.target.value)}

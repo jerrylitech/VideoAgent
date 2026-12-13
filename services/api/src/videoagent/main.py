@@ -28,9 +28,10 @@ from videoagent.api.project_events import router as project_events_router
 from videoagent.api.projects import router as projects_router
 from videoagent.api.providers import router as providers_router
 from videoagent.api.scenes import router as scenes_router
+from videoagent.api.shot_program_templates import router as shot_program_templates_router
+from videoagent.api.shot_programs import router as shot_programs_router
 from videoagent.api.skills import router as skills_router
 from videoagent.api.storyboards import router as storyboards_router
-from videoagent.api.shot_programs import router as shot_programs_router
 from videoagent.api.timelines import router as timelines_router
 from videoagent.api.versions import router as versions_router
 from videoagent.api.workspace import router as workspace_router
@@ -136,6 +137,7 @@ def create_app(
     application.include_router(storyboards_router, prefix=resolved_settings.api_prefix)
     application.include_router(timelines_router, prefix=resolved_settings.api_prefix)
     application.include_router(shot_programs_router, prefix=resolved_settings.api_prefix)
+    application.include_router(shot_program_templates_router, prefix=resolved_settings.api_prefix)
     application.include_router(versions_router, prefix=resolved_settings.api_prefix)
     application.include_router(characters_router, prefix=resolved_settings.api_prefix)
     application.include_router(collaboration_router, prefix=resolved_settings.api_prefix)

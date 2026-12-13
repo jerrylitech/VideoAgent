@@ -110,3 +110,13 @@ async def test_shot_program_rejects_duration_and_unknown_targets(client):
     bad_target["actions"][0]["target"] = "missing"
     rejected = await client.put(path, json=bad_target)
     assert rejected.status_code == 422
+
+
+@pytest.mark.api
+async def test_shot_program_templates_are_published(client):
+    response = await client.get("/api/v1/shot-program-templates")
+    assert response.status_code == 200
+    templates = response.json()
+    ids = {item["id"] for item in templates}
+    assert {"product-rotation", "logo-intro", "text-card"} <= ids
+    assert all(item["program"]["version"] == 1 for item in templates)
