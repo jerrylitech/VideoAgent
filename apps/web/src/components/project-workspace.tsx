@@ -364,6 +364,15 @@ type TimelinePayload = {
   updated_at: string;
 };
 
+type TimelineComment = {
+  id: string;
+  author_id: string;
+  clip_id: string | null;
+  body: string;
+  resolved: boolean;
+  created_at: string;
+};
+
 type ShotProgramTemplate = {
   id: string;
   title: string;
@@ -2254,6 +2263,8 @@ export function ProjectWorkspace({
   const [timelineBusy, setTimelineBusy] = useState(false);
   const [timelineError, setTimelineError] = useState<string | null>(null);
   const [timelineReview, setTimelineReview] = useState<TimelineReview | null>(null);
+  const [timelineComments, setTimelineComments] = useState<TimelineComment[]>([]);
+  const [timelineCommentText, setTimelineCommentText] = useState("");
   const [storyboardVersions, setStoryboardVersions] = useState<
     StoryboardVersion[]
   >([]);
@@ -3152,6 +3163,68 @@ export function ProjectWorkspace({
     return updated;
   }
 
+  async function loadTimelineComments() {
+    if (!project) return;
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/projects/${project.id}/timeline/comments`,
+        { credentials: "include" },
+      );
+      if (response.ok) {
+        setTimelineComments((await response.json()) as TimelineComment[]);
+      }
+    } catch {
+      // Comments are non-fatal to timeline editing.
+    }
+  }
+
+  async function addTimelineComment() {
+    if (!project || !timelineCommentText.trim()) return;
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/projects/${project.id}/timeline/comments`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: timelineCommentText.trim() }),
+        },
+      );
+      if (!response.ok) throw new Error("comment-failed");
+      const comment = (await response.json()) as TimelineComment;
+      setTimelineComments((current) => [...current, comment]);
+      setTimelineCommentText("");
+    } catch {
+      setTimelineError(
+        locale.startsWith("zh") ? "评论添加失败。" : "The comment could not be added.",
+      );
+    }
+  }
+
+  async function resolveTimelineComment(commentId: string) {
+    if (!project) return;
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/projects/${project.id}/timeline/comments/${commentId}`,
+        {
+          method: "PATCH",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ resolved: true }),
+        },
+      );
+      if (!response.ok) throw new Error("comment-resolve-failed");
+      const updated = (await response.json()) as TimelineComment;
+      setTimelineComments((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+    } catch {
+      setTimelineError(
+        locale.startsWith("zh") ? "评论更新失败。" : "The comment could not be updated.",
+      );
+    }
+  }
+
   async function openTimeline() {
     if (!project) return;
     setTimelineOpen(true);
@@ -3163,6 +3236,7 @@ export function ProjectWorkspace({
       });
       if (!response.ok) throw new Error("timeline-load-failed");
       setTimeline((await response.json()) as TimelinePayload);
+      void loadTimelineComments();
     } catch {
       setTimelineError(
         locale.startsWith("zh") ? "时间线加载失败。" : "The timeline could not be loaded.",
@@ -7154,6 +7228,50 @@ export function ProjectWorkspace({
                     </div>
                   </div>
                 ) : null}
+                <div className="mt-4 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                  <p className="text-[11px] uppercase tracking-[0.12em] text-white/35">
+                    {locale.startsWith("zh") ? "评论" : "Comments"}
+                  </p>
+                  <div className="mt-2 space-y-2">
+                    {timelineComments.map((comment) => (
+                      <div className="flex items-start justify-between gap-2 text-[12px] text-white/60" key={comment.id}>
+                        <p className={comment.resolved ? "line-through opacity-45" : ""}>
+                          {comment.body}
+                        </p>
+                        {!comment.resolved ? (
+                          <button
+                            className="shrink-0 text-[11px] text-[#a8ddff]"
+                            onClick={() => void resolveTimelineComment(comment.id)}
+                            type="button"
+                          >
+                            {locale.startsWith("zh") ? "解决" : "Resolve"}
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                    {timelineComments.length === 0 ? (
+                      <p className="text-[11px] text-white/30">
+                        {locale.startsWith("zh") ? "还没有评论。" : "No comments yet."}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-[12px] text-white outline-none"
+                      onChange={(event) => setTimelineCommentText(event.target.value)}
+                      placeholder={locale.startsWith("zh") ? "写下评论…" : "Leave a comment…"}
+                      value={timelineCommentText}
+                    />
+                    <button
+                      className="rounded-lg border border-[#1677ff]/30 px-3 py-2 text-[12px] text-[#a8ddff] disabled:opacity-35"
+                      disabled={!timelineCommentText.trim()}
+                      onClick={() => void addTimelineComment()}
+                      type="button"
+                    >
+                      {locale.startsWith("zh") ? "添加" : "Add"}
+                    </button>
+                  </div>
+                </div>
                 <div className="mt-5 flex flex-wrap items-end gap-2">
                   <label className="min-w-56 flex-1 text-[11px] text-white/38">
                     <span>{locale.startsWith("zh") ? "添加标题卡" : "Add title card"}</span>

@@ -433,3 +433,36 @@ async def test_timeline_reuses_normalized_video_clip_cache(client, app):
         for path in Path(app.state.settings.media_dir, "timeline-cache").glob("*.mp4")  # noqa: ASYNC240
     }
     assert before_mtime == after_mtime
+
+
+@pytest.mark.api
+async def test_timeline_comments_can_be_created_and_resolved(client):
+    project, _ = await setup_project(client)
+    timeline = await client.get(f"/api/v1/projects/{project['id']}/timeline")
+    assert timeline.status_code == 200
+    clip_id = timeline.json()["spec"]["tracks"][0]["clips"][0]["id"]
+
+    created = await client.post(
+        f"/api/v1/projects/{project['id']}/timeline/comments",
+        json={"body": "Please trim this clip.", "clip_id": clip_id},
+    )
+    assert created.status_code == 201, created.text
+    comment = created.json()
+    assert comment["resolved"] is False
+
+    listed = await client.get(f"/api/v1/projects/{project['id']}/timeline/comments")
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()] == [comment["id"]]
+
+    resolved = await client.patch(
+        f"/api/v1/projects/{project['id']}/timeline/comments/{comment['id']}",
+        json={"resolved": True},
+    )
+    assert resolved.status_code == 200
+    assert resolved.json()["resolved"] is True
+
+    missing_clip = await client.post(
+        f"/api/v1/projects/{project['id']}/timeline/comments",
+        json={"body": "Bad target", "clip_id": "missing"},
+    )
+    assert missing_clip.status_code == 404

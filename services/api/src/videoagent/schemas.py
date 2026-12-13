@@ -678,6 +678,32 @@ class TimelineUpdate(BaseModel):
     expected_version: int | None = Field(default=None, ge=1)
 
 
+class TimelineCommentCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+    clip_id: str | None = Field(default=None, max_length=120)
+
+
+class TimelineCommentUpdate(BaseModel):
+    body: str | None = Field(default=None, min_length=1, max_length=4000)
+    resolved: bool | None = None
+
+    @model_validator(mode="after")
+    def at_least_one_field(self) -> "TimelineCommentUpdate":
+        if not self.model_fields_set:
+            raise ValueError("At least one comment field must be provided")
+        return self
+
+
+class TimelineCommentRead(BaseModel):
+    id: UUID
+    project_id: UUID
+    author_id: UUID
+    clip_id: str | None
+    body: str
+    resolved: bool
+    created_at: datetime
+
+
 class TimelineRenderRead(BaseModel):
     asset_id: UUID
     content_url: str

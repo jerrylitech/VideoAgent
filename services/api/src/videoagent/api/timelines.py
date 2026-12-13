@@ -9,8 +9,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from videoagent.api.dependencies import get_current_user, get_session, get_settings
 from videoagent.config import Settings
 from videoagent.errors import AppError
-from videoagent.models import Asset, ProjectTimeline, Shot, Storyboard, TimelineManifestRecord, User
-from videoagent.schemas import TimelineRead, TimelineRenderRead, TimelineUpdate
+from videoagent.models import (
+    Asset,
+    ProjectTimeline,
+    Shot,
+    Storyboard,
+    TimelineComment,
+    TimelineManifestRecord,
+    User,
+)
+from videoagent.schemas import (
+    TimelineCommentCreate,
+    TimelineCommentRead,
+    TimelineCommentUpdate,
+    TimelineRead,
+    TimelineRenderRead,
+    TimelineUpdate,
+)
 from videoagent.services.media import asset_file
 from videoagent.services.storyboards import load_storyboard, owned_project_or_404
 from videoagent.services.timeline_compile import (
@@ -160,6 +175,107 @@ async def put_timeline(
     await session.commit()
     await session.refresh(timeline)
     return _timeline_read(timeline)
+
+
+def _comment_read(comment: TimelineComment) -> TimelineCommentRead:
+    return TimelineCommentRead(
+        id=comment.id,
+        project_id=comment.project_id,
+        author_id=comment.author_id,
+        clip_id=comment.clip_id,
+        body=comment.body,
+        resolved=comment.resolved,
+        created_at=comment.created_at,
+    )
+
+
+@router.get("/timeline/comments", response_model=list[TimelineCommentRead])
+async def list_timeline_comments(
+    project_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> list[TimelineCommentRead]:
+    await owned_project_or_404(session, project_id, user.id, required_permission="view")
+    comments = (
+        await session.scalars(
+            select(TimelineComment)
+            .where(TimelineComment.project_id == project_id)
+            .order_by(TimelineComment.created_at.asc())
+        )
+    ).all()
+    return [_comment_read(comment) for comment in comments]
+
+
+@router.post(
+    "/timeline/comments",
+    response_model=TimelineCommentRead,
+    status_code=201,
+)
+async def create_timeline_comment(
+    project_id: UUID,
+    payload: TimelineCommentCreate,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> TimelineCommentRead:
+    await owned_project_or_404(session, project_id, user.id, required_permission="edit")
+    timeline = await session.scalar(
+        select(ProjectTimeline).where(ProjectTimeline.project_id == project_id)
+    )
+    if payload.clip_id is not None:
+        if timeline is None:
+            raise AppError(
+                status_code=404,
+                code="TIMELINE_NOT_FOUND",
+                message="The project timeline was not found.",
+            )
+        spec = TimelineSpec.model_validate(timeline.spec)
+        if not any(clip.id == payload.clip_id for track in spec.tracks for clip in track.clips):
+            raise AppError(
+                status_code=404,
+                code="TIMELINE_CLIP_NOT_FOUND",
+                message="The timeline clip was not found.",
+            )
+    comment = TimelineComment(
+        project_id=project_id,
+        author_id=user.id,
+        clip_id=payload.clip_id,
+        body=payload.body,
+    )
+    session.add(comment)
+    await session.commit()
+    await session.refresh(comment)
+    return _comment_read(comment)
+
+
+@router.patch(
+    "/timeline/comments/{comment_id}",
+    response_model=TimelineCommentRead,
+)
+async def update_timeline_comment(
+    project_id: UUID,
+    comment_id: UUID,
+    payload: TimelineCommentUpdate,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> TimelineCommentRead:
+    await owned_project_or_404(session, project_id, user.id, required_permission="edit")
+    comment = await session.scalar(
+        select(TimelineComment).where(
+            TimelineComment.id == comment_id,
+            TimelineComment.project_id == project_id,
+        )
+    )
+    if comment is None:
+        raise AppError(
+            status_code=404,
+            code="TIMELINE_COMMENT_NOT_FOUND",
+            message="The timeline comment was not found.",
+        )
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(comment, field, value)
+    await session.commit()
+    await session.refresh(comment)
+    return _comment_read(comment)
 
 
 @router.get("/timeline/manifest", response_model=TimelineManifest)

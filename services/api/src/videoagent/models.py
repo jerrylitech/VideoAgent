@@ -246,6 +246,24 @@ class ProjectTimeline(Base):
     project: Mapped[Project] = relationship(back_populates="timeline")
 
 
+class TimelineComment(Base):
+    __tablename__ = "timeline_comments"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    project_id: Mapped[UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        index=True,
+    )
+    author_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+    )
+    clip_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    body: Mapped[str] = mapped_column(Text)
+    resolved: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class TimelineManifestRecord(Base):
     __tablename__ = "timeline_manifests"
 
