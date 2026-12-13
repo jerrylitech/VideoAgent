@@ -2264,6 +2264,9 @@ export function ProjectWorkspace({
   const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
   const [estimate, setEstimate] = useState<CostEstimate | null>(null);
   const [shotDraft, setShotDraft] = useState<ShotDraft | null>(null);
+  const [shotProgramText, setShotProgramText] = useState("");
+  const [shotProgramError, setShotProgramError] = useState<string | null>(null);
+  const [shotProgramBusy, setShotProgramBusy] = useState(false);
   const [shotGenerationModel, setShotGenerationModel] = useState("project");
   const [shotPreference, setShotPreference] = useState<
     "budget" | "balanced" | "quality"
@@ -2812,6 +2815,12 @@ export function ProjectWorkspace({
   }, [canvasShot]);
 
   useEffect(() => {
+    setShotProgramText("");
+    setShotProgramError(null);
+  }, [canvasShot?.id]);
+
+
+  useEffect(() => {
     if (!selectedCharacter) {
       setCharacterDraft(null);
       return;
@@ -3012,6 +3021,79 @@ export function ProjectWorkspace({
           }
         : current,
     );
+  }
+
+  async function loadShotProgram(shot: Shot) {
+    if (!project) return;
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/projects/${project.id}/storyboard/shots/${shot.id}/program`,
+        { credentials: "include" },
+      );
+      if (response.status === 404) {
+        setShotProgramText("");
+        setShotProgramError(null);
+        return;
+      }
+      if (!response.ok) throw new Error("program-load-failed");
+      const payload = (await response.json()) as { program: unknown };
+      setShotProgramText(JSON.stringify(payload.program, null, 2));
+      setShotProgramError(null);
+    } catch {
+      setShotProgramError("Visual program could not be loaded.");
+    }
+  }
+
+  async function saveShotProgram(shot: Shot): Promise<boolean> {
+    if (!project || !shotProgramText?.trim()) return false;
+    setShotProgramBusy(true);
+    setShotProgramError(null);
+    try {
+      const parsed = JSON.parse(shotProgramText) as unknown;
+      const response = await fetch(
+        `${API_BASE_URL}/projects/${project.id}/storyboard/shots/${shot.id}/program`,
+        {
+          method: "PUT",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed),
+        },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as
+          | { error?: { message?: string } }
+          | null;
+        throw new Error(body?.error?.message ?? "program-save-failed");
+      }
+      const payload = (await response.json()) as { program: unknown };
+      setShotProgramText(JSON.stringify(payload.program, null, 2));
+      return true;
+    } catch (error) {
+      setShotProgramError(error instanceof Error ? error.message : "Invalid visual program.");
+      return false;
+    } finally {
+      setShotProgramBusy(false);
+    }
+  }
+
+  async function previewShotProgram(shot: Shot) {
+    const saved = await saveShotProgram(shot);
+    if (!saved || !project) return;
+    setShotProgramBusy(true);
+    setShotProgramError(null);
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/projects/${project.id}/storyboard/shots/${shot.id}/program/control-preview`,
+        { method: "POST", credentials: "include" },
+      );
+      if (!response.ok) throw new Error("control-preview-failed");
+      const payload = (await response.json()) as { content_url: string };
+      window.open(new URL(payload.content_url, API_BASE_URL).toString(), "_blank", "noopener,noreferrer");
+    } catch {
+      setShotProgramError("Control preview could not be created.");
+    } finally {
+      setShotProgramBusy(false);
+    }
   }
 
   async function saveShotDraft(
@@ -5725,6 +5807,43 @@ export function ProjectWorkspace({
                         value={shotDraft?.prompt_en ?? ""}
                       />
                     </label>
+                    <details
+                      className="mt-4 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3"
+                      onToggle={(event) => {
+                        if (event.currentTarget.open) void loadShotProgram(canvasShot);
+                      }}
+                    >
+                      <summary className="cursor-pointer text-[12px] text-white/55">
+                        {locale.startsWith("zh") ? "视觉程序 / Shot DSL" : "Visual program / Shot DSL"}
+                      </summary>
+                      <textarea
+                        className="mt-3 min-h-48 w-full resize-y rounded-xl border border-white/[0.09] bg-black/20 px-3 py-2 font-mono text-[11px] leading-5 text-white/70 outline-none"
+                        onChange={(event) => setShotProgramText(event.target.value)}
+                        placeholder='{"version":1,"duration_seconds":5,"entities":[],"actions":[],"camera":{"movement":"static","start":0,"end":5},"layers":{"order":[]}}'
+                        value={shotProgramText}
+                      />
+                      {shotProgramError ? (
+                        <p className="mt-2 text-[11px] text-red-300">{shotProgramError}</p>
+                      ) : null}
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button
+                          className="rounded-lg border border-white/[0.09] px-3 py-2 text-[12px] text-white/58 disabled:opacity-35"
+                          disabled={shotProgramBusy || !shotProgramText?.trim()}
+                          onClick={() => void saveShotProgram(canvasShot)}
+                          type="button"
+                        >
+                          {locale.startsWith("zh") ? "保存程序" : "Save program"}
+                        </button>
+                        <button
+                          className="rounded-lg border border-[#1677ff]/30 px-3 py-2 text-[12px] text-[#a8ddff] disabled:opacity-35"
+                          disabled={shotProgramBusy || !shotProgramText?.trim()}
+                          onClick={() => void previewShotProgram(canvasShot)}
+                          type="button"
+                        >
+                          {locale.startsWith("zh") ? "控制预览" : "Control preview"}
+                        </button>
+                      </div>
+                    </details>
                     <div className="mt-3 flex justify-end">
                       <button
                         className="rounded-lg border border-white/[0.09] px-3 py-2 text-[12px] text-white/58 hover:text-white"
