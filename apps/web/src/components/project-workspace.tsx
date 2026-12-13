@@ -3260,6 +3260,21 @@ export function ProjectWorkspace({
           expected_version: timeline.version,
         }),
       });
+      if (response.status === 409) {
+        const refreshed = await fetch(
+          `${API_BASE_URL}/projects/${project.id}/timeline`,
+          { credentials: "include" },
+        );
+        if (refreshed.ok) {
+          setTimeline((await refreshed.json()) as TimelinePayload);
+        }
+        setTimelineError(
+          locale.startsWith("zh")
+            ? "其他协作者已修改时间线，已重新加载，请重试。"
+            : "Another editor changed the timeline. It was reloaded; please retry.",
+        );
+        return;
+      }
       if (!response.ok) throw new Error("timeline-save-failed");
       setTimeline((await response.json()) as TimelinePayload);
     } catch {
