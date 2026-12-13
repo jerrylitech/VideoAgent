@@ -174,6 +174,20 @@ async def test_timeline_renders_text_cards_to_an_export_asset(client):
     assert cached.status_code == 201
     assert cached.json()["asset_id"] == payload["asset_id"]
 
+    publish_check = await client.get(
+        f"/api/v1/projects/{project['id']}/timeline/publish-check"
+    )
+    assert publish_check.status_code == 200
+    assert publish_check.json()["ready"] is True
+
+    preview_share = await client.post(
+        f"/api/v1/projects/{project['id']}/timeline/preview/share"
+    )
+    assert preview_share.status_code == 201, preview_share.text
+    shared = await client.get(preview_share.json()["share_url"])
+    assert shared.status_code == 200
+    assert len(shared.content) > 1000
+
     preview = await client.post(f"/api/v1/projects/{project['id']}/timeline/preview")
     assert preview.status_code == 201, preview.text
     assert preview.json()["filename"].endswith("-preview.mp4")
@@ -466,3 +480,43 @@ async def test_timeline_comments_can_be_created_and_resolved(client):
         json={"body": "Bad target", "clip_id": "missing"},
     )
     assert missing_clip.status_code == 404
+
+
+@pytest.mark.api
+async def test_timeline_publish_gate_blocks_unresolved_comments(client):
+    project, _ = await setup_project(client)
+    assert (
+        await client.get(f"/api/v1/projects/{project['id']}/timeline")
+    ).status_code == 200
+    spec = {
+        "version": 1,
+        "canvas": {"width": 320, "height": 180, "fps": 24},
+        "tracks": [
+            {
+                "id": "video-main",
+                "type": "video",
+                "clips": [
+                    {
+                        "id": "title-card",
+                        "start": 0,
+                        "duration": 1,
+                        "source": {"type": "text", "text": "Gate"},
+                    }
+                ],
+            }
+        ],
+    }
+    await client.put(
+        f"/api/v1/projects/{project['id']}/timeline",
+        json={"spec": spec},
+    )
+    await client.post(f"/api/v1/projects/{project['id']}/timeline/render")
+    comment = await client.post(
+        f"/api/v1/projects/{project['id']}/timeline/comments",
+        json={"body": "Hold publication", "clip_id": "title-card"},
+    )
+    assert comment.status_code == 201
+    check = await client.get(f"/api/v1/projects/{project['id']}/timeline/publish-check")
+    assert check.status_code == 200
+    assert check.json()["ready"] is False
+    assert check.json()["unresolved_comments"] == 1

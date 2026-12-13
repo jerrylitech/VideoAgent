@@ -26,7 +26,7 @@ from videoagent.schemas import (
     TimelineRenderRead,
     TimelineUpdate,
 )
-from videoagent.services.media import asset_file
+from videoagent.services.media import asset_file, create_share
 from videoagent.services.storyboards import load_storyboard, owned_project_or_404
 from videoagent.services.timeline_compile import (
     TimelineManifest,
@@ -498,6 +498,108 @@ async def preview_timeline(
         settings=settings,
         requested_by=user.id,
     )
+
+
+@router.get("/timeline/publish-check")
+async def timeline_publish_check(
+    project_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    await owned_project_or_404(session, project_id, user.id, required_permission="view")
+    timeline = await session.scalar(
+        select(ProjectTimeline).where(ProjectTimeline.project_id == project_id)
+    )
+    if timeline is None:
+        raise AppError(
+            status_code=404,
+            code="TIMELINE_NOT_FOUND",
+            message="The project timeline was not found.",
+        )
+    asset = await _latest_timeline_asset(session, project_id)
+    if asset is None:
+        raise AppError(
+            status_code=404,
+            code="TIMELINE_RENDER_NOT_FOUND",
+            message="Render the timeline before checking publication.",
+        )
+    spec = TimelineSpec.model_validate(timeline.spec)
+    expected_duration = max(
+        (clip.start + clip.duration for track in spec.tracks for clip in track.clips),
+        default=0,
+    )
+    expected_audio = any(
+        track.type == "audio" and bool(track.clips) for track in spec.tracks
+    )
+    path = await asset_file(asset, settings)
+    review = await review_timeline_asset(
+        path,
+        settings=settings,
+        expected_duration=expected_duration,
+        expected_width=spec.canvas.width,
+        expected_height=spec.canvas.height,
+        expected_audio=expected_audio,
+    )
+    unresolved = (
+        await session.scalars(
+            select(TimelineComment).where(
+                TimelineComment.project_id == project_id,
+                TimelineComment.resolved.is_(False),
+            )
+        )
+    ).all()
+    failed = any(check.status == "fail" for check in review.checks)
+    ready = not failed and not unresolved
+    return {
+        "ready": ready,
+        "unresolved_comments": len(unresolved),
+        "checks": [check.model_dump() for check in review.checks],
+    }
+
+
+@router.post("/timeline/preview/share", status_code=201)
+async def share_timeline_preview(
+    project_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    project = await owned_project_or_404(
+        session, project_id, user.id, required_permission="view"
+    )
+    source = await _latest_timeline_asset(session, project_id)
+    if source is None:
+        raise AppError(
+            status_code=404,
+            code="TIMELINE_RENDER_NOT_FOUND",
+            message="Render the timeline before sharing a preview.",
+        )
+    preview = await create_timeline_preview(
+        session,
+        project=project,
+        source=source,
+        settings=settings,
+        requested_by=user.id,
+    )
+    preview_asset = await session.get(Asset, preview.asset_id)
+    if preview_asset is None:
+        raise AppError(
+            status_code=404,
+            code="TIMELINE_PREVIEW_NOT_FOUND",
+            message="The timeline preview was not found.",
+        )
+    share, token = await create_share(
+        session,
+        asset=preview_asset,
+        owner_id=user.id,
+        expires_in_hours=24,
+    )
+    return {
+        "share_url": f"/api/v1/shares/{token}/content",
+        "asset_id": str(preview_asset.id),
+        "expires_at": share.expires_at.isoformat(),
+    }
 
 
 @router.post("/timeline/render", response_model=TimelineRenderRead, status_code=201)
