@@ -94,6 +94,13 @@ async def test_shot_program_can_be_saved_and_lowered(client):
     assert content.status_code == 200
     assert content.headers["content-type"].startswith("video/mp4")
     assert len(content.content) > 1000
+    assets = (
+        await client.get(f"/api/v1/projects/{project['id']}/assets")
+    ).json()["items"]
+    preview_asset = next(
+        item for item in assets if item["id"] == preview.json()["asset_id"]
+    )
+    assert preview_asset["shot_id"] == shot["id"]
 
 
 @pytest.mark.api

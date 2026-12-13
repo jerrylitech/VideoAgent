@@ -172,6 +172,7 @@ async def create_control_preview(
     program: VisualProgram,
     session: AsyncSession,
     project_id: UUID,
+    shot_id: UUID,
     owner_id: UUID,
     settings: Settings,
 ) -> TimelineRenderRead:
@@ -228,6 +229,7 @@ async def create_control_preview(
     asset = Asset(
         owner_id=owner_id,
         project_id=project_id,
+        shot_id=shot_id,
         kind="export",
         filename=f"shot-{label}-control-preview.mp4",
         content_type="video/mp4",

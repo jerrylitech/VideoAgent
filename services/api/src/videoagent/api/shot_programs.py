@@ -123,6 +123,7 @@ async def create_shot_control_preview(
         program=VisualProgram.model_validate(record.program),
         session=session,
         project_id=project_id,
+        shot_id=shot_id,
         owner_id=user.id,
         settings=settings,
     )

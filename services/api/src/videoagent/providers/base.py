@@ -26,6 +26,7 @@ class GenerationRequest(BaseModel):
     reference_image_paths: list[str] = Field(default_factory=list)
     reference_video_paths: list[str] = Field(default_factory=list)
     reference_audio_paths: list[str] = Field(default_factory=list)
+    control_video_path: str | None = None
     audio_enabled: bool | None = None
     resolution: str | None = None
     task_type: Literal["auto", "reference", "edit", "extend"] = "auto"

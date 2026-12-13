@@ -38,6 +38,7 @@ from videoagent.services.credits import refund_credits, reserve_credits
 from videoagent.services.media import asset_file
 from videoagent.services.model_catalog import resolve_model_id
 from videoagent.services.project_events import project_projection
+from videoagent.services.provider_capabilities import capabilities_for
 from videoagent.services.shot_program import VisualProgram, lower_visual_program
 from videoagent.services.storyboards import load_storyboard
 
@@ -49,7 +50,11 @@ def _program_checksum(program: Any) -> str | None:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _cache_key(shot: Any, program_checksum: str | None = None) -> str:
+def _cache_key(
+    shot: Any,
+    program_checksum: str | None = None,
+    control_video_checksum: str | None = None,
+) -> str:
     payload = {
         "shot_id": str(shot.id),
         "index": shot.index,
@@ -59,6 +64,7 @@ def _cache_key(shot: Any, program_checksum: str | None = None) -> str:
         "aspect_ratio": shot.aspect_ratio,
         "generation_mode": shot.generation_mode,
         "visual_program": program_checksum,
+        "control_video": control_video_checksum,
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
@@ -86,19 +92,44 @@ async def project_manifest(session: AsyncSession, project_id: UUID) -> dict[str,
             )
         ).all()
         programs = {record.shot_id: record.program for record in records}
+    previews = {}
+    if storyboard is not None:
+        preview_assets = (
+            await session.scalars(
+                select(Asset)
+                .where(
+                    Asset.project_id == project_id,
+                    Asset.shot_id.in_([shot.id for shot in storyboard.shots]),
+                    Asset.kind == "export",
+                    Asset.deleted_at.is_(None),
+                    Asset.filename.like("%-control-preview.mp4"),
+                )
+                .order_by(Asset.created_at.desc())
+            )
+        ).all()
+        for preview in preview_assets:
+            if preview.shot_id is not None and preview.shot_id not in previews:
+                previews[preview.shot_id] = preview
     if storyboard is not None:
         for shot in sorted(storyboard.shots, key=lambda item: item.index):
             program_checksum = _program_checksum(programs.get(shot.id))
+            control_video = previews.get(shot.id)
+            control_video_checksum = control_video.checksum if control_video else None
             shots.append(
                 {
                     "shot_id": str(shot.id),
                     "index": shot.index,
                     "revision": shot.revision,
-                    "cache_key": _cache_key(shot, program_checksum),
+                    "cache_key": _cache_key(
+                        shot,
+                        program_checksum,
+                        control_video_checksum,
+                    ),
                     "duration_seconds": shot.duration_seconds,
                     "aspect_ratio": shot.aspect_ratio,
                     "generation_mode": shot.generation_mode,
                     "visual_program": program_checksum,
+                    "control_video": control_video_checksum,
                 }
             )
     return {
@@ -474,6 +505,21 @@ async def execute_provider_build(
                 VisualProgram.model_validate(program_record.program),
                 shot.prompt_en,
             )
+        control_video_path = None
+        if program_record is not None and capabilities_for(provider.name).supports_control_video:
+            control_video = await session.scalar(
+                select(Asset)
+                .where(
+                    Asset.project_id == build.project_id,
+                    Asset.shot_id == shot.id,
+                    Asset.kind == "export",
+                    Asset.deleted_at.is_(None),
+                    Asset.filename.like("%-control-preview.mp4"),
+                )
+                .order_by(Asset.created_at.desc())
+            )
+            if control_video is not None:
+                control_video_path = str(await asset_file(control_video, settings))
         request = GenerationRequest(
             shot_id=shot.id,
             prompt=prompt,
@@ -485,6 +531,7 @@ async def execute_provider_build(
             reference_image_paths=reference_images,
             reference_video_paths=reference_videos,
             reference_audio_paths=reference_audio,
+            control_video_path=control_video_path,
         )
         estimate = await provider.estimate(request)
         reference_id = f"build:{build.id}:{shot.id}"
