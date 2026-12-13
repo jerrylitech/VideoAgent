@@ -678,6 +678,30 @@ class TimelineUpdate(BaseModel):
     expected_version: int | None = Field(default=None, ge=1)
 
 
+class TimelineReviewStateUpdate(BaseModel):
+    status: Literal["draft", "in_review", "approved"] = "in_review"
+    note: str = Field(default="", max_length=4000)
+
+
+class TimelineReviewStateRead(BaseModel):
+    status: Literal["draft", "in_review", "approved"]
+    note: str
+    reviewer_id: UUID | None
+    checksum: str
+    updated_at: datetime
+
+
+class TimelinePublishRequest(BaseModel):
+    confirm: bool = False
+
+
+class TimelinePublishRead(BaseModel):
+    status: Literal["approved", "handoff_ready"]
+    asset_id: UUID
+    content_url: str
+    filename: str
+
+
 class TimelineCommentCreate(BaseModel):
     body: str = Field(min_length=1, max_length=4000)
     clip_id: str | None = Field(default=None, max_length=120)

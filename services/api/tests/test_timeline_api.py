@@ -179,6 +179,31 @@ async def test_timeline_renders_text_cards_to_an_export_asset(client):
     )
     assert publish_check.status_code == 200
     assert publish_check.json()["ready"] is True
+    assert publish_check.json()["publishable"] is False
+
+    blocked = await client.post(
+        f"/api/v1/projects/{project['id']}/timeline/publish",
+        json={"confirm": True},
+    )
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "TIMELINE_PUBLISH_BLOCKED"
+
+    state = await client.get(
+        f"/api/v1/projects/{project['id']}/timeline/review-state"
+    )
+    assert state.status_code == 200
+    assert state.json()["status"] == "draft"
+    approved = await client.put(
+        f"/api/v1/projects/{project['id']}/timeline/review-state",
+        json={"status": "approved", "note": "Looks good"},
+    )
+    assert approved.status_code == 200
+    published = await client.post(
+        f"/api/v1/projects/{project['id']}/timeline/publish",
+        json={"confirm": True},
+    )
+    assert published.status_code == 200, published.text
+    assert published.json()["status"] == "handoff_ready"
 
     preview_share = await client.post(
         f"/api/v1/projects/{project['id']}/timeline/preview/share"

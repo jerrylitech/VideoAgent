@@ -16,17 +16,23 @@ from videoagent.models import (
     Storyboard,
     TimelineComment,
     TimelineManifestRecord,
+    TimelineReviewState,
     User,
+    utcnow,
 )
 from videoagent.schemas import (
     TimelineCommentCreate,
     TimelineCommentRead,
     TimelineCommentUpdate,
+    TimelinePublishRead,
+    TimelinePublishRequest,
     TimelineRead,
     TimelineRenderRead,
+    TimelineReviewStateRead,
+    TimelineReviewStateUpdate,
     TimelineUpdate,
 )
-from videoagent.services.media import asset_file, create_share
+from videoagent.services.media import asset_file, asset_read, create_share
 from videoagent.services.storyboards import load_storyboard, owned_project_or_404
 from videoagent.services.timeline_compile import (
     TimelineManifest,
@@ -500,14 +506,75 @@ async def preview_timeline(
     )
 
 
-@router.get("/timeline/publish-check")
-async def timeline_publish_check(
+def _review_state_read(state: TimelineReviewState | None) -> TimelineReviewStateRead:
+    if state is None:
+        return TimelineReviewStateRead(
+            status="draft",
+            note="",
+            reviewer_id=None,
+            checksum="",
+            updated_at=utcnow(),
+        )
+    return TimelineReviewStateRead(
+        status=state.status,
+        note=state.note,
+        reviewer_id=state.reviewer_id,
+        checksum=state.checksum,
+        updated_at=state.updated_at,
+    )
+
+
+@router.get("/timeline/review-state", response_model=TimelineReviewStateRead)
+async def get_timeline_review_state(
     project_id: UUID,
     user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
-    settings: Annotated[Settings, Depends(get_settings)],
-) -> dict[str, object]:
+) -> TimelineReviewStateRead:
     await owned_project_or_404(session, project_id, user.id, required_permission="view")
+    state = await session.scalar(
+        select(TimelineReviewState).where(TimelineReviewState.project_id == project_id)
+    )
+    return _review_state_read(state)
+
+
+@router.put("/timeline/review-state", response_model=TimelineReviewStateRead)
+async def put_timeline_review_state(
+    project_id: UUID,
+    payload: TimelineReviewStateUpdate,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> TimelineReviewStateRead:
+    await owned_project_or_404(session, project_id, user.id, required_permission="edit")
+    timeline = await session.scalar(
+        select(ProjectTimeline).where(ProjectTimeline.project_id == project_id)
+    )
+    if timeline is None:
+        raise AppError(
+            status_code=404,
+            code="TIMELINE_NOT_FOUND",
+            message="The project timeline was not found.",
+        )
+    state = await session.scalar(
+        select(TimelineReviewState).where(TimelineReviewState.project_id == project_id)
+    )
+    if state is None:
+        state = TimelineReviewState(project_id=project_id)
+        session.add(state)
+    state.status = payload.status
+    state.note = payload.note
+    state.reviewer_id = user.id
+    state.checksum = timeline.checksum
+    await session.commit()
+    await session.refresh(state)
+    return _review_state_read(state)
+
+
+async def _timeline_gate(
+    session: AsyncSession,
+    *,
+    project_id: UUID,
+    settings: Settings,
+) -> tuple[TimelineReviewStateRead, Asset, dict[str, object]]:
     timeline = await session.scalar(
         select(ProjectTimeline).where(ProjectTimeline.project_id == project_id)
     )
@@ -549,13 +616,69 @@ async def timeline_publish_check(
             )
         )
     ).all()
+    state = await session.scalar(
+        select(TimelineReviewState).where(TimelineReviewState.project_id == project_id)
+    )
     failed = any(check.status == "fail" for check in review.checks)
     ready = not failed and not unresolved
-    return {
+    gate = {
         "ready": ready,
+        "approved": state is not None and state.status == "approved",
+        "publishable": ready
+        and state is not None
+        and state.status == "approved"
+        and state.checksum == timeline.checksum,
         "unresolved_comments": len(unresolved),
         "checks": [check.model_dump() for check in review.checks],
     }
+    return _review_state_read(state), asset, gate
+
+
+@router.get("/timeline/publish-check")
+async def timeline_publish_check(
+    project_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    await owned_project_or_404(session, project_id, user.id, required_permission="view")
+    _state, _asset, gate = await _timeline_gate(
+        session, project_id=project_id, settings=settings
+    )
+    return gate
+
+
+@router.post("/timeline/publish", response_model=TimelinePublishRead)
+async def publish_timeline(
+    project_id: UUID,
+    payload: TimelinePublishRequest,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> TimelinePublishRead:
+    await owned_project_or_404(session, project_id, user.id, required_permission="edit")
+    if not payload.confirm:
+        raise AppError(
+            status_code=409,
+            code="TIMELINE_PUBLISH_NOT_CONFIRMED",
+            message="Publishing requires explicit confirmation.",
+        )
+    _state, asset, gate = await _timeline_gate(
+        session, project_id=project_id, settings=settings
+    )
+    if not gate["publishable"]:
+        raise AppError(
+            status_code=409,
+            code="TIMELINE_PUBLISH_BLOCKED",
+            message="The timeline is not approved or did not pass publication checks.",
+        )
+    read = asset_read(asset)
+    return TimelinePublishRead(
+        status="handoff_ready",
+        asset_id=asset.id,
+        content_url=read.content_url,
+        filename=asset.filename,
+    )
 
 
 @router.post("/timeline/preview/share", status_code=201)
