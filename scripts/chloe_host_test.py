@@ -25,7 +25,7 @@ from videoagent.providers.base import GenerationRequest
 from videoagent.providers.happywan import HappyWanVideoProvider
 
 IMAGE_URL = (
-    "https://0x0addc001.github.io/VideoAgent/media/characters/"
+    "https://jerrylitech.github.io/VideoAgent/media/characters/"
     "chloe-lin/chloe-50.png"
 )
 PROMPT = (
